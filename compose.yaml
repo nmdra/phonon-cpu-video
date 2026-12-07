@@ -10,7 +10,7 @@ services:
       - --port
       - "8000"
       - --threads
-      - "${PHONON_THREADS:-2}"
+      - "${PHONON_THREADS:-6}"
     environment:
       PHONON_VIDEO_API_KEY: ${PHONON_VIDEO_API_KEY:-}
     ports:
@@ -24,7 +24,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    cpus: "${PHONON_CPUS:-2}"
+    cpus: "${PHONON_CPUS:-6}"
     mem_limit: ${PHONON_MEMORY:-8g}
     pids_limit: 256
     init: true
