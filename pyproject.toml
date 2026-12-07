@@ -1,6 +1,6 @@
 [project]
 name = "phonon-cpu-video"
-version = "0.2.0"
+version = "0.3.0"
 description = "Bounded video ingress and CLI adapter for the Phonon CPU container"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
