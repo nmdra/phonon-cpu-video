@@ -11,6 +11,8 @@ def test_defaults():
     assert settings.max_upload_bytes == 1024**3
     assert settings.max_duration == 3600
     assert settings.max_concurrency == 1
+    assert settings.max_queue == 4
+    assert settings.queue_timeout == 1800
     assert settings.scratch_dir == Path("/tmp/phonon-video")
     assert settings.scratch_budget_bytes == 2304 * 1024**2
     assert settings.required_scratch_bytes == settings.max_concurrency * (
@@ -42,6 +44,9 @@ def test_environment(monkeypatch):
         ("max_upload_bytes", -1),
         ("max_concurrency", 1.5),
         ("max_concurrency", True),
+        ("max_queue", 1.5),
+        ("max_queue", True),
+        ("queue_timeout", 0),
         ("scratch_budget_bytes", 100),
         ("max_text_fields", 0),
     ],

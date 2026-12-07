@@ -38,7 +38,7 @@ Do not expose the unauthenticated service on a public interface. For remote acce
 
 ## Web UI
 
-The server also serves a local drag-and-drop page at `http://127.0.0.1:8000/`. It uses the same endpoint and limits as the HTTP API. Select TXT, SRT, or VTT, then copy or download the result. If authentication is enabled, enter the API key in the page; it is kept in browser memory only. The page and `/ui-config` are readable without a key, but transcription still requires it.
+The server also serves a local drag-and-drop page at `http://127.0.0.1:8000/`. It uses the same endpoint and limits as the HTTP API. Add multiple files; they are transcribed in order. Select TXT, SRT, or VTT, then copy or download each result. If authentication is enabled, enter the API key in the page; it is kept in browser memory only. The page and `/ui-config` are readable without a key, but transcription still requires it.
 
 ## Documentation
 

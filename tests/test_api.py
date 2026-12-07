@@ -457,6 +457,7 @@ def test_total_bytes_without_content_length(setup):
 
 def test_overload_before_body(setup):
     settings, worker = setup
+    settings = replace(settings, max_queue=0)
 
     async def case(client, app):
         worker.release = asyncio.Event()
@@ -471,6 +472,63 @@ def test_overload_before_body(setup):
             "/v1/audio/transcriptions", content=unread(), headers={"authorization": "Bearer secret"}
         )
         assert response.status_code == 429
+        worker.release.set()
+        assert (await first).status_code == 200
+
+    run_case(settings, worker, case)
+
+
+def test_queue_waits_for_capacity(setup):
+    settings, worker = setup
+    settings = replace(settings, max_queue=1, queue_timeout=5)
+
+    async def case(client, app):
+        worker.release = asyncio.Event()
+        first = asyncio.create_task(post(client))
+        await worker.entered.wait()
+        second = asyncio.create_task(post(client))
+        await asyncio.sleep(0.1)
+        assert not second.done()
+        worker.release.set()
+        assert (await first).status_code == 200
+        assert (await second).status_code == 200
+        assert len(worker.calls) == 2
+
+    run_case(settings, worker, case)
+
+
+def test_queue_limit_returns_429(setup):
+    settings, worker = setup
+    settings = replace(settings, max_queue=1, queue_timeout=5)
+
+    async def case(client, app):
+        worker.release = asyncio.Event()
+        first = asyncio.create_task(post(client))
+        await worker.entered.wait()
+        second = asyncio.create_task(post(client))
+        await asyncio.sleep(0.1)
+        assert not second.done()
+        third = await post(client)
+        assert third.status_code == 429
+        assert third.json()["error"] == "Capacity exhausted"
+        worker.release.set()
+        assert (await first).status_code == 200
+        assert (await second).status_code == 200
+
+    run_case(settings, worker, case)
+
+
+def test_queue_timeout_returns_429(setup):
+    settings, worker = setup
+    settings = replace(settings, max_queue=1, queue_timeout=0.05)
+
+    async def case(client, app):
+        worker.release = asyncio.Event()
+        first = asyncio.create_task(post(client))
+        await worker.entered.wait()
+        second = await post(client)
+        assert second.status_code == 429
+        assert second.json()["error"] == "Queue wait timed out"
         worker.release.set()
         assert (await first).status_code == 200
 

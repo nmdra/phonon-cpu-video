@@ -130,13 +130,13 @@ Grouped ordinary `json` returns only `text`, `output_segments`, and `output_segm
 
 Invalid formats, invalid durations, or duplicate scalar options return 400 before conversion and inference. Invalid transcript structure/timing or output over 4 MiB returns a generic 502. A formatting failure releases capacity and cleans scratch files but does not restart a healthy worker. Non-success upstream status, body, and content type pass through without export processing.
 
-When enabled, authentication occurs before body processing. Excess work is rejected with 429 rather than queued. Upload limit errors return 413. Invalid media returns 422. Upstream worker failure returns 5xx. If inference times out or a client disconnects during inference, the adapter stops the upstream worker before it reuses capacity. Closing an HTTP connection does not cancel upstream inference. The upstream worker can take time to restart. Check `/health` before retrying.
+When enabled, authentication occurs before body processing. Requests beyond `MAX_CONCURRENCY` wait in a queue of up to `MAX_QUEUE` entries; a further request, or one that waits longer than `QUEUE_TIMEOUT`, receives 429. A waiting request does not read its body until it gets a slot, so queued uploads stay in the client and transport buffers. Upload limit errors return 413. Invalid media returns 422. Upstream worker failure returns 5xx. If inference times out or a client disconnects during inference, the adapter stops the upstream worker before it reuses capacity. Closing an HTTP connection does not cancel upstream inference. The upstream worker can take time to restart. Check `/health` before retrying.
 
 For Compose, run `docker compose up --build`. No key setup is needed. The example binds only host loopback. Do not expose the unauthenticated service on a public interface. If you later need remote access, enable authentication and put a TLS-enabled reverse proxy in front. Do not expose upstream port 8001.
 
 ## Web UI
 
-The server also serves a local drag-and-drop page at `http://127.0.0.1:8000/`. It uses the same endpoint and limits as the HTTP API. The page shows the configured model and limits from `GET /ui-config`. Select TXT, SRT, or VTT, then copy or download the result. If authentication is enabled, enter the API key in the page; it is kept in browser memory only. The page and `/ui-config` are readable without a key, but transcription still requires it.
+The server also serves a local drag-and-drop page at `http://127.0.0.1:8000/`. It uses the same endpoint and limits as the HTTP API. The page shows the configured model and limits from `GET /ui-config`. Add one or more files at a time; the page transcribes them in order and keeps each result, with Show, Copy, and Download. Select TXT, SRT, or VTT before starting. If authentication is enabled, enter the API key in the page; it is kept in browser memory only. The page and `/ui-config` are readable without a key, but transcription still requires it.
 
 ## Limits
 
@@ -150,7 +150,9 @@ Each `Settings` field can be overridden with `PHONON_VIDEO_` plus its uppercase 
 | `CONVERSION_TIMEOUT` | 120 | Conversion deadline in seconds |
 | `INFERENCE_TIMEOUT` | 900 | HTTP inference deadline in seconds |
 | `UPLOAD_TIMEOUT` | 120 | Entire upload deadline in seconds |
-| `MAX_CONCURRENCY` | 1 | Active requests, including upload and conversion; no waiting queue |
+| `MAX_CONCURRENCY` | 1 | Active requests, including upload and conversion |
+| `MAX_QUEUE` | 4 | Requests allowed to wait for a slot; excess requests get 429 |
+| `QUEUE_TIMEOUT` | 1800 | Maximum wait for a slot in seconds |
 | `SCRATCH_BUDGET_BYTES` | 2415919104 | Admission budget for uploaded input, immutable input copy, and decoded WAV |
 | `SCRATCH_DIR` | `/tmp/phonon-video` | Private request directories |
 | `MAX_TEXT_FIELDS` | 16 | Text field count |

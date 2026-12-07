@@ -37,8 +37,9 @@
     color: var(--text);
     font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   }
-  main { max-width: 720px; margin: 0 auto; padding: 32px 20px 56px; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 56px; }
   h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.1rem; margin: 0 0 12px; }
   .sub { color: var(--muted); margin: 0 0 28px; }
   section {
     background: var(--card);
@@ -63,8 +64,6 @@
     position: absolute; width: 1px; height: 1px;
     overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
   }
-  .file { margin-top: 12px; font-size: 0.95rem; color: var(--muted); }
-  .file span { color: var(--text); }
   fieldset { border: 0; margin: 18px 0 0; padding: 0; }
   legend { font-weight: 600; margin-bottom: 8px; padding: 0; }
   .formats { display: flex; gap: 18px; flex-wrap: wrap; }
@@ -81,6 +80,7 @@
     border: 1px solid var(--line); padding: 10px 16px;
     background: var(--bg); color: var(--text);
   }
+  .item button { padding: 6px 10px; font-size: 0.9rem; }
   button:disabled { opacity: 0.55; cursor: default; }
   button.primary {
     background: var(--accent); color: var(--accent-text);
@@ -89,15 +89,22 @@
   .actions { display: flex; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
   #status { margin: 16px 0 0; min-height: 1.5em; color: var(--muted); }
   #status.error { color: var(--error); }
-  .result-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  .result-head h2 { font-size: 1.1rem; margin: 0; }
-  .result-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  #transcript {
-    margin: 14px 0 0; padding: 14px;
+  .queue-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #file-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .item { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .name { font-weight: 600; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: 0.9rem; }
+  .state { color: var(--muted); font-size: 0.9rem; }
+  .state.error { color: var(--error); }
+  .state.done { color: var(--accent); }
+  .item-actions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  .item pre {
+    margin: 10px 0 0; padding: 12px;
     background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
     white-space: pre-wrap; overflow-wrap: anywhere;
-    max-height: 55vh; overflow: auto;
-    font: 0.95rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+    max-height: 40vh; overflow: auto;
+    font: 0.9rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   [hidden] { display: none !important; }
 </style>
@@ -110,12 +117,11 @@
   <form id="form">
     <section>
       <label class="drop" id="drop" for="file">
-        <strong id="drop-title">Drop a video or audio file</strong>
-        <span id="drop-hint">or click to browse</span>
-        <input id="file" type="file" name="file"
+        <strong>Drop video or audio files</strong>
+        <span id="drop-hint">or click to browse. You can add more than one.</span>
+        <input id="file" type="file" multiple
                accept=".wav,.mp3,.flac,.ogg,.mp4,.mov,.mkv,.webm,.avi,audio/*,video/*">
       </label>
-      <p class="file" id="file-info" hidden></p>
 
       <fieldset>
         <legend>Output format</legend>
@@ -133,21 +139,19 @@
 
       <div class="actions">
         <button class="primary" id="submit" type="submit" disabled>Transcribe</button>
+        <button id="clear" type="button" hidden>Clear all</button>
       </div>
       <p id="status" role="status" aria-live="polite"></p>
     </section>
-  </form>
 
-  <section id="result" hidden>
-    <div class="result-head">
-      <h2>Transcript</h2>
-      <div class="result-actions">
-        <button id="copy" type="button">Copy</button>
-        <button id="download" type="button">Download</button>
+    <section id="queue" hidden>
+      <div class="queue-head">
+        <h2>Files</h2>
+        <span class="meta" id="queue-count"></span>
       </div>
-    </div>
-    <pre id="transcript" tabindex="0"></pre>
-  </section>
+      <ul id="file-list"></ul>
+    </section>
+  </form>
 </main>
 <script>
 "use strict";
@@ -156,21 +160,20 @@ const $ = (id) => document.getElementById(id);
 const form = $("form");
 const fileInput = $("file");
 const drop = $("drop");
-const dropTitle = $("drop-title");
 const dropHint = $("drop-hint");
-const fileInfo = $("file-info");
 const keyGroup = $("key-group");
 const keyInput = $("key");
 const submit = $("submit");
+const clearButton = $("clear");
 const status = $("status");
-const result = $("result");
-const transcript = $("transcript");
+const queueSection = $("queue");
+const queueCount = $("queue-count");
+const list = $("file-list");
 
 let config = null;
-let selectedFile = null;
-let output = "";
-let outputExtension = "txt";
-let busy = false;
+let items = [];
+let nextId = 1;
+let running = false;
 
 function megabytes(bytes) {
   return (bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -186,71 +189,178 @@ function setStatus(message, isError = false) {
   status.className = isError ? "error" : "";
 }
 
-function showFile(file) {
-  selectedFile = file;
-  fileInfo.hidden = !file;
-  if (!file) {
-    fileInfo.textContent = "";
-    dropTitle.textContent = "Drop a video or audio file";
-    dropHint.textContent = "or click to browse";
-    submit.disabled = true;
-    return;
-  }
-  fileInfo.replaceChildren("Selected: ", Object.assign(document.createElement("span"), { textContent: file.name }),
-    ` (${megabytes(file.size)} MB)`);
-  dropTitle.textContent = "Ready to transcribe";
-  dropHint.textContent = file.name;
+function pendingItems() {
+  return items.filter((item) => item.state === "pending" || item.state === "error");
+}
+
+function addFiles(fileList) {
   const limit = config ? config.max_upload_bytes : 0;
-  if (file.size === 0) {
-    setStatus("That file is empty.", true);
-    submit.disabled = true;
-  } else if (limit && file.size > limit) {
-    setStatus(`That file is larger than the ${megabytes(limit)} MB limit.`, true);
-    submit.disabled = true;
+  let skipped = 0;
+  for (const file of Array.from(fileList)) {
+    if (!file || file.size === 0 || (limit && file.size > limit)) {
+      skipped += 1;
+      continue;
+    }
+    items.push({ id: nextId++, file, state: "pending", text: "", ext: "txt", open: false });
+  }
+  if (skipped) {
+    setStatus(`${skipped} file${skipped === 1 ? "" : "s"} skipped: empty or larger than the ${megabytes(limit)} MB limit.`, true);
   } else {
-    submit.disabled = false;
+    setStatus("");
+  }
+  render();
+}
+
+function stateText(item) {
+  if (item.state === "running") return "Transcribing...";
+  if (item.state === "done") return "Done";
+  if (item.state === "error") return item.error || "Failed";
+  return "Ready";
+}
+
+function makeButton(label, action, item) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.dataset.action = action;
+  button.dataset.id = String(item.id);
+  button.disabled = running;
+  return button;
+}
+
+function render() {
+  const pending = pendingItems().length;
+  queueSection.hidden = items.length === 0;
+  queueCount.textContent = items.length
+    ? `${items.length} file${items.length === 1 ? "" : "s"}, ${pending} remaining`
+    : "";
+  submit.disabled = running || pending === 0 || !config;
+  submit.textContent = running
+    ? "Transcribing..."
+    : pending > 0
+      ? `Transcribe ${pending} file${pending === 1 ? "" : "s"}`
+      : items.length
+        ? "All files transcribed"
+        : "Transcribe";
+  clearButton.hidden = items.length === 0;
+  clearButton.disabled = running;
+  fileInput.disabled = running;
+  form.querySelectorAll('input[name="format"]').forEach((input) => { input.disabled = running; });
+  keyInput.disabled = running;
+
+  list.replaceChildren();
+  for (const item of items) {
+    const entry = document.createElement("li");
+    entry.className = "item";
+    const row = document.createElement("div");
+    row.className = "row";
+
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = item.file.name;
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    meta.textContent = `${megabytes(item.file.size)} MB`;
+    const state = document.createElement("span");
+    state.className = "state";
+    if (item.state === "error") state.classList.add("error");
+    if (item.state === "done") state.classList.add("done");
+    state.textContent = stateText(item);
+    row.append(name, meta, state);
+
+    const actions = document.createElement("span");
+    actions.className = "item-actions";
+    if (item.state === "done") {
+      actions.append(
+        makeButton(item.open ? "Hide" : "Show", "toggle", item),
+        makeButton("Copy", "copy", item),
+        makeButton("Download", "download", item),
+      );
+    }
+    if (!running && (item.state === "pending" || item.state === "error")) {
+      actions.append(makeButton("Remove", "remove", item));
+    }
+    row.append(actions);
+    entry.append(row);
+
+    if (item.state === "done") {
+      const pre = document.createElement("pre");
+      pre.textContent = item.text;
+      pre.hidden = !item.open;
+      entry.append(pre);
+    }
+    list.append(entry);
   }
 }
 
-function clearResult() {
-  output = "";
-  result.hidden = true;
-  transcript.textContent = "";
+function downloadName(item) {
+  const base = item.file.name.replace(/\.[^.]+$/, "") || "transcript";
+  return `${base}.${item.ext}`;
 }
 
-fileInput.addEventListener("change", () => {
-  clearResult();
-  setStatus("");
-  showFile(fileInput.files[0] || null);
+list.addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const item = items.find((entry) => entry.id === Number(button.dataset.id));
+  if (!item) return;
+  if (button.dataset.action === "toggle") {
+    item.open = !item.open;
+    render();
+  } else if (button.dataset.action === "remove") {
+    items = items.filter((entry) => entry !== item);
+    render();
+  } else if (button.dataset.action === "copy") {
+    try {
+      await navigator.clipboard.writeText(item.text);
+      setStatus(`Copied ${item.file.name}.`);
+    } catch (_) {
+      setStatus("Copy failed. Select the text and copy it manually.", true);
+    }
+  } else if (button.dataset.action === "download") {
+    const url = URL.createObjectURL(new Blob([item.text], { type: "text/plain;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = downloadName(item);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 });
 
-for (const event of ["dragenter", "dragover"]) {
-  drop.addEventListener(event, (e) => {
-    e.preventDefault();
+for (const type of ["dragenter", "dragover"]) {
+  drop.addEventListener(type, (event) => {
+    event.preventDefault();
     drop.classList.add("over");
   });
 }
-for (const event of ["dragleave", "drop"]) {
-  drop.addEventListener(event, (e) => {
-    e.preventDefault();
+for (const type of ["dragleave", "drop"]) {
+  drop.addEventListener(type, (event) => {
+    event.preventDefault();
     drop.classList.remove("over");
   });
 }
-drop.addEventListener("drop", (e) => {
-  const file = e.dataTransfer.files[0] || null;
-  if (!file) return;
-  clearResult();
-  setStatus("");
-  showFile(file);
+drop.addEventListener("drop", (event) => {
+  addFiles(event.dataTransfer.files);
 });
-// Stop the browser from opening files dropped outside the drop zone.
-for (const event of ["dragover", "drop"]) {
-  window.addEventListener(event, (e) => e.preventDefault());
+for (const type of ["dragover", "drop"]) {
+  window.addEventListener(type, (event) => event.preventDefault());
 }
 
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!selectedFile || busy || !config) return;
+fileInput.addEventListener("change", () => {
+  addFiles(fileInput.files);
+  fileInput.value = "";
+});
+
+clearButton.addEventListener("click", () => {
+  items = [];
+  setStatus("");
+  render();
+});
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (running || !config) return;
+  const pending = pendingItems();
+  if (!pending.length) return;
   const format = form.querySelector('input[name="format"]:checked').value;
   const headers = {};
   if (config.auth_required) {
@@ -261,64 +371,49 @@ form.addEventListener("submit", async (e) => {
     }
     headers.Authorization = `Bearer ${keyInput.value}`;
   }
-  busy = true;
-  clearResult();
-  submit.disabled = true;
-  form.querySelectorAll("input").forEach((element) => { element.disabled = true; });
-  submit.textContent = "Transcribing...";
-  setStatus("Uploading and transcribing on the CPU. This can take several minutes.");
 
-  const body = new FormData();
-  body.append("file", selectedFile, selectedFile.name);
-  body.append("model", config.model);
-  body.append("response_format", format);
-
-  try {
-    const response = await fetch("/v1/audio/transcriptions", {
-      method: "POST",
-      headers,
-      body,
-    });
-    if (!response.ok) {
-      let message = `Request failed (${response.status}).`;
-      try {
-        const data = await response.json();
-        if (data && data.error) message = data.error;
-      } catch (_) { /* keep the status message */ }
-      throw new Error(message);
+  running = true;
+  render();
+  let completed = 0;
+  let failed = 0;
+  for (const item of pending) {
+    item.state = "running";
+    item.error = "";
+    render();
+    setStatus(`Transcribing ${completed + 1} of ${pending.length}: ${item.file.name}`);
+    try {
+      const body = new FormData();
+      body.append("file", item.file, item.file.name);
+      body.append("model", config.model);
+      body.append("response_format", format);
+      const response = await fetch("/v1/audio/transcriptions", { method: "POST", headers, body });
+      if (!response.ok) {
+        let message = `Request failed (${response.status}).`;
+        try {
+          const data = await response.json();
+          if (data && data.error) message = data.error;
+        } catch (_) { /* keep the status message */ }
+        throw new Error(message);
+      }
+      item.text = await response.text();
+      item.ext = format;
+      item.state = "done";
+      completed += 1;
+    } catch (error) {
+      item.state = "error";
+      item.error = error.message || "Transcription failed";
+      failed += 1;
     }
-    output = await response.text();
-    outputExtension = format;
-    transcript.textContent = output;
-    result.hidden = false;
-    setStatus("Done.");
-  } catch (error) {
-    setStatus(error.message || "Transcription failed.", true);
-  } finally {
-    busy = false;
-    submit.textContent = "Transcribe";
-    form.querySelectorAll("input").forEach((element) => { element.disabled = false; });
-    submit.disabled = !selectedFile;
+    render();
   }
-});
-
-$("copy").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(output);
-    setStatus("Copied to the clipboard.");
-  } catch (_) {
-    setStatus("Copy failed. Select the text and copy it manually.", true);
-  }
-});
-
-$("download").addEventListener("click", () => {
-  const base = selectedFile ? selectedFile.name.replace(/\.[^.]+$/, "") : "transcript";
-  const url = URL.createObjectURL(new Blob([output], { type: "text/plain;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${base}.${outputExtension}`;
-  link.click();
-  URL.revokeObjectURL(url);
+  running = false;
+  render();
+  setStatus(
+    failed
+      ? `${completed} done, ${failed} failed. Press Transcribe to retry failed files.`
+      : `Done. ${completed} file${completed === 1 ? "" : "s"} transcribed.`,
+    failed > 0,
+  );
 });
 
 (async () => {
@@ -331,10 +426,11 @@ $("download").addEventListener("click", () => {
     return;
   }
   keyGroup.hidden = !config.auth_required;
-  if (!selectedFile && config.max_upload_bytes && config.max_duration) {
+  if (config.max_upload_bytes && config.max_duration) {
     dropHint.textContent =
-      `or click to browse. Up to ${megabytes(config.max_upload_bytes)} MB and ${minutes(config.max_duration)} minutes.`;
+      `or click to browse. Up to ${megabytes(config.max_upload_bytes)} MB and ${minutes(config.max_duration)} minutes per file.`;
   }
+  render();
 })();
 </script>
 </body>

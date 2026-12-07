@@ -15,6 +15,8 @@ class Settings:
     inference_timeout: float = 900.0
     upload_timeout: float = 120.0
     max_concurrency: int = 1
+    max_queue: int = 4
+    queue_timeout: float = 1800.0
     scratch_budget_bytes: int = 2304 * 1024**2
     scratch_dir: Path = Path("/tmp/phonon-video")
     max_text_fields: int = 16
@@ -25,6 +27,9 @@ class Settings:
             value = getattr(self, field.name)
             if field.name == "scratch_dir":
                 object.__setattr__(self, field.name, Path(value))
+            elif field.name == "max_queue":
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ValueError("max_queue must be a nonnegative integer")
             elif (
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
@@ -35,6 +40,7 @@ class Settings:
             elif field.name in {
                 "max_upload_bytes",
                 "max_concurrency",
+                "max_queue",
                 "scratch_budget_bytes",
                 "max_text_fields",
                 "max_text_field_bytes",

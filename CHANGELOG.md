@@ -9,6 +9,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Add a bounded request queue for concurrent HTTP clients
+- Add multi-file selection and a per-file result list to the web UI
 - Add an embedded local web UI for drag-and-drop transcription with TXT, SRT, and VTT download
 - Add TXT, SRT, and WebVTT export through the CLI and HTTP adapter
 - Add target-duration output grouping without changing recognition or native segment metadata

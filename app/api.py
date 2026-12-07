@@ -201,7 +201,8 @@ def create_app(
         raise ValueError("A startup model is required")
     # The converter makes an immutable input copy as well as decoded PCM.
     reservation = settings.required_scratch_bytes
-    active = 0
+    slots = asyncio.Semaphore(settings.max_concurrency)
+    waiting = 0
     ready = False
     recovery_lock = asyncio.Lock()
     generation = 0
@@ -248,7 +249,7 @@ def create_app(
                 return
 
     async def transcribe(request: Request):
-        nonlocal active
+        nonlocal waiting
         authorization = request.headers.get("authorization", "")
         if key and not hmac.compare_digest(authorization.encode(), ("Bearer " + key).encode()):
             return JSONResponse(
@@ -256,10 +257,21 @@ def create_app(
             )
         if not ready:
             return JSONResponse({"error": "Worker unavailable"}, 503)
-        # No await between admission check and increment: zero queued requests.
-        if active >= settings.max_concurrency:
-            return JSONResponse({"error": "Capacity exhausted"}, 429)
-        active += 1
+        # No await between the queue check and the first await on a free slot, so
+        # admission is atomic and zero requests wait when capacity is free.
+        if waiting or slots.locked():
+            if waiting >= settings.max_queue:
+                return JSONResponse({"error": "Capacity exhausted"}, 429)
+            waiting += 1
+            try:
+                async with asyncio.timeout(settings.queue_timeout):
+                    await slots.acquire()
+            except TimeoutError:
+                return JSONResponse({"error": "Queue wait timed out"}, 429)
+            finally:
+                waiting -= 1
+        else:
+            await slots.acquire()
         directory = None
         upload = None
         context = None
@@ -382,7 +394,7 @@ def create_app(
                 upload.close()
             if directory is not None:
                 directory.cleanup()
-            active -= 1
+            slots.release()
 
     async def index(request):
         return FileResponse(
