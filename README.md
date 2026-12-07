@@ -40,6 +40,16 @@ Do not expose the unauthenticated service on a public interface. For remote acce
 
 The server also serves a local drag-and-drop page at `http://127.0.0.1:8000/`. It uses the same endpoint and limits as the HTTP API. Add multiple files; they are transcribed in order. Select TXT, SRT, or VTT, then copy or download each result. If authentication is enabled, enter the API key in the page; it is kept in browser memory only. The page and `/ui-config` are readable without a key, but transcription still requires it.
 
+For a whole folder, `scripts/transcribe-folder.py` writes one `.vtt` per media file through the same server.
+
+### Batch a folder
+
+```sh
+./scripts/transcribe-folder.py ~/Videos/lectures ~/Subtitles
+```
+
+The script runs on the host and needs a running server. The output folder is optional and defaults to the input folder. It reads the model from `/ui-config`, skips existing nonempty `.vtt` files, writes in natural name order, and exits nonzero if any file fails. Set `PHONON_URL` when the server is not at `http://127.0.0.1:8000`, and `PHONON_VIDEO_API_KEY` when authentication is enabled. See [Batch a folder](docs/guide.md#batch-a-folder) for the full rules.
+
 ## Documentation
 
 - [Build and supported platforms](docs/guide.md#build)
@@ -47,6 +57,7 @@ The server also serves a local drag-and-drop page at `http://127.0.0.1:8000/`. I
 - [TXT, SRT, VTT exports and output files](docs/guide.md#transcript-exports-and-output-files)
 - [HTTP exports and output grouping](docs/guide.md#http-exports)
 - [Web UI](docs/guide.md#web-ui)
+- [Batch a folder](docs/guide.md#batch-a-folder)
 - [Resource limits](docs/guide.md#limits)
 - [Media security and deployment](docs/guide.md#media-security-and-deployment)
 - [Development checks](docs/guide.md#development-checks)

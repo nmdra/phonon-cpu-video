@@ -138,6 +138,14 @@ For Compose, run `docker compose up --build`. No key setup is needed. The exampl
 
 The server also serves a local drag-and-drop page at `http://127.0.0.1:8000/`. It uses the same endpoint and limits as the HTTP API. The page shows the configured model and limits from `GET /ui-config`. Add one or more files at a time; the page transcribes them in order and keeps each result, with Show, Copy, and Download. Select TXT, SRT, or VTT before starting. If authentication is enabled, enter the API key in the page; it is kept in browser memory only. The page and `/ui-config` are readable without a key, but transcription still requires it.
 
+### Batch a folder
+
+```sh
+./scripts/transcribe-folder.py FOLDER [OUTPUT_FOLDER]
+```
+
+`scripts/transcribe-folder.py` requests WebVTT for every media file directly in one folder from a running server. The script runs on the host. It reads the model from `/ui-config`, skips existing nonempty `.vtt` files, writes through a temporary file, and exits nonzero if any file fails. Files run in natural, case-insensitive name order regardless of extension, one at a time, so a large folder can take a while. Set `PHONON_URL` when the server is not at `http://127.0.0.1:8000`, and `PHONON_VIDEO_API_KEY` when authentication is enabled.
+
 ## Limits
 
 Each `Settings` field can be overridden with `PHONON_VIDEO_` plus its uppercase field name. Invalid, nonpositive, or nonfinite values fail startup.
