@@ -18,7 +18,7 @@ services:
     volumes:
       - model-cache:/home/phonon/.cache
     tmpfs:
-      - /tmp:size=512m,mode=1777,noexec,nosuid,nodev
+      - /tmp:size=2304m,mode=1777,noexec,nosuid,nodev
     read_only: true
     cap_drop:
       - ALL

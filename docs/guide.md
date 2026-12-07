@@ -144,19 +144,19 @@ Each `Settings` field can be overridden with `PHONON_VIDEO_` plus its uppercase 
 
 | Variable suffix | Default | Meaning |
 |---|---:|---|
-| `MAX_UPLOAD_BYTES` | 104857600 | Total received multipart request bytes and maximum CLI input size |
-| `MAX_DURATION` | 600 | Media duration in seconds |
+| `MAX_UPLOAD_BYTES` | 1073741824 | Total received multipart request bytes and maximum CLI input size |
+| `MAX_DURATION` | 3600 | Media duration in seconds |
 | `PROBE_TIMEOUT` | 30 | Probe deadline in seconds |
 | `CONVERSION_TIMEOUT` | 120 | Conversion deadline in seconds |
 | `INFERENCE_TIMEOUT` | 900 | HTTP inference deadline in seconds |
 | `UPLOAD_TIMEOUT` | 120 | Entire upload deadline in seconds |
 | `MAX_CONCURRENCY` | 1 | Active requests, including upload and conversion; no waiting queue |
-| `SCRATCH_BUDGET_BYTES` | 268435456 | Admission budget for uploaded input, immutable input copy, and decoded WAV |
+| `SCRATCH_BUDGET_BYTES` | 2415919104 | Admission budget for uploaded input, immutable input copy, and decoded WAV |
 | `SCRATCH_DIR` | `/tmp/phonon-video` | Private request directories |
 | `MAX_TEXT_FIELDS` | 16 | Text field count |
 | `MAX_TEXT_FIELD_BYTES` | 4096 | Per-field UTF-8 byte limit |
 
-Decoded output is independently capped at `ceil(MAX_DURATION * 32000) + 65536` bytes. Startup requires a scratch space budget for `MAX_CONCURRENCY * (2 * MAX_UPLOAD_BYTES + decoded_output_limit)` and sufficient free space. This admission accounting is not an OS filesystem quota. Give the scratch space mount a size limit. Allow filesystem overhead. Do not share the mount with unrelated writers. Raising concurrency increases worst-case disk and CPU use. It does not make the single upstream worker parallel.
+Decoded output is independently capped at `ceil(MAX_DURATION * 32000) + 65536` bytes. Startup requires a scratch space budget for `MAX_CONCURRENCY * (2 * MAX_UPLOAD_BYTES + decoded_output_limit)` and sufficient free space. The defaults accept 1 GiB uploads and 1 hour of media. Raise `MAX_UPLOAD_BYTES` and `SCRATCH_BUDGET_BYTES` together: each upload byte costs two scratch bytes, and each media second costs 32000 scratch bytes. The scratch mount must match the budget. This admission accounting is not an OS filesystem quota. Give the scratch space mount a size limit. Allow filesystem overhead. Do not share the mount with unrelated writers. Raising concurrency increases worst-case disk and CPU use. It does not make the single upstream worker parallel.
 
 ## Media security and deployment
 

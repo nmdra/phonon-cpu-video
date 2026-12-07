@@ -23,5 +23,6 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Changed
 
 - Default to the English-only `phonon-2.5-en` model; pass `phonon-2.5` for 25 languages
+- Raise the default media duration to 1 hour and the upload limit to 1 GiB
 
 No release has been published. Comparison links will be added after the remote repository and the first release exist.

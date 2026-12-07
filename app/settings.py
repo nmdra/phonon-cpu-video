@@ -8,14 +8,14 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class Settings:
-    max_upload_bytes: int = 100 * 1024**2
-    max_duration: float = 600.0
+    max_upload_bytes: int = 1024**3
+    max_duration: float = 3600.0
     probe_timeout: float = 30.0
     conversion_timeout: float = 120.0
     inference_timeout: float = 900.0
     upload_timeout: float = 120.0
     max_concurrency: int = 1
-    scratch_budget_bytes: int = 256 * 1024**2
+    scratch_budget_bytes: int = 2304 * 1024**2
     scratch_dir: Path = Path("/tmp/phonon-video")
     max_text_fields: int = 16
     max_text_field_bytes: int = 4096

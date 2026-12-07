@@ -8,11 +8,11 @@ from app.settings import Settings
 
 def test_defaults():
     settings = Settings()
-    assert settings.max_upload_bytes == 100 * 1024**2
-    assert settings.max_duration == 600
+    assert settings.max_upload_bytes == 1024**3
+    assert settings.max_duration == 3600
     assert settings.max_concurrency == 1
     assert settings.scratch_dir == Path("/tmp/phonon-video")
-    assert settings.scratch_budget_bytes == 256 * 1024**2
+    assert settings.scratch_budget_bytes == 2304 * 1024**2
     assert settings.required_scratch_bytes == settings.max_concurrency * (
         2 * settings.max_upload_bytes + settings.max_output_bytes
     )
@@ -54,7 +54,7 @@ def test_invalid_settings(field, value):
 def test_concurrency_requires_reserved_scratch():
     with pytest.raises(ValueError, match="concurrency"):
         Settings(max_concurrency=2)
-    assert Settings(max_concurrency=2, scratch_budget_bytes=512 * 1024**2)
+    assert Settings(max_concurrency=2, scratch_budget_bytes=7 * 1024**3)
 
 
 def test_invalid_environment(monkeypatch):

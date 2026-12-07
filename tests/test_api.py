@@ -774,7 +774,7 @@ def test_supervisor_command_and_shutdown(monkeypatch):
 
 def test_recovery_generation_and_admission(setup, monkeypatch):
     settings, worker = setup
-    settings = replace(settings, max_concurrency=3, scratch_budget_bytes=2 * 1024**3)
+    settings = replace(settings, max_concurrency=3, scratch_budget_bytes=7 * 1024**3)
 
     async def case(client, app):
         old_entered = asyncio.Event()

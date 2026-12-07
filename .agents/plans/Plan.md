@@ -1,175 +1,195 @@
-# Plan: Transcript export, output grouping, and output files
+# Plan: Silence-aware chunking for long audio and video
+
+Status: superseded. The 1-hour blocker was removed by raising the adapter limits, so this plan is not implemented.
 
 ## Goal
 
-Add TXT, SRT, and WebVTT export and optional target-duration output grouping to both CLI and HTTP transcription. Add a CLI output-file option. Keep recognition, model loading, media conversion, and existing commands unchanged unless a new option is used.
+Accept media up to 1 hour within the configured upload limit and return one merged
+transcript with correct timestamps, split at pauses near a 10-minute target. Apply to the
+CLI `transcribe` command and the HTTP `/v1/audio/transcriptions` endpoint. Inputs at or
+below the chunk target keep the current single-pass behavior and output.
 
-This is an implementation plan only. It does not authorize a release, model downloads, or inference runs.
+## Current State
 
-## Current State and Evidence
-
-- CLI `transcribe MODEL FILE [upstream options]` prepares a WAV, starts the original entrypoint, inherits stdout/stderr, forwards shutdown signals, and returns the child status. Other native commands delegate unchanged: `app/cli.py:26-99,102-118`.
-- The installed upstream distribution is `fermion-research 0.2.15` in `phonon-cpu-video:local`, whose base is pinned in `Dockerfile:2`. Source inspection, not an inference run, established these contracts:
-  - `/usr/local/lib/python3.12/site-packages/fermion/transcribe.py:308-328`: CLI `--json` returns `text`, model/profile/backend/engine metadata, timing fields, `segment_count`, `segments`, `words`, and `truncated`. Segments contain `id`, `start`, `end`, and `text`; word records use `text`. Without `--json`, CLI prints plain text.
-  - `/usr/local/lib/python3.12/site-packages/fermion/server.py:974-982,1025-1074`: HTTP supports `json`, `text`, and `verbose_json`. Default `json` contains only `text`. `verbose_json` supplies timed `segments` and `x_fermion` metadata. Optional word records use `word`, not CLI's `text` key.
-  - `/usr/local/lib/python3.12/site-packages/fermion/_speech/cues.py:194-208`: HTTP verbose segments also contain OpenAI-style fields such as `seek`, `tokens`, and confidence placeholders.
-  - `/usr/local/lib/python3.12/site-packages/fermion/_speech/segment.py:57-70,305-315`: without word timing support, segment bounds can be coarse decoded-window bounds. Grouping must not promise fine-grained alignment.
-- HTTP accepts a fixed multipart field allowlist, preserves repeated list fields, and currently forwards upstream responses without transcript processing: `app/api.py:25-38,202-280`.
-- HTTP inference responses have a 4 MiB body limit: `app/lifecycle.py:14-27,118-140`. Media and upload bounds are separate: `app/settings.py:10-60`.
-- Existing high-level test seams are `cli.main` with `fake_upstream` (`tests/test_cli.py:30-79`) and `create_app` with `FakeWorker`, `run_case`, and `post` (`tests/test_api.py:15-78`). They require no models or network. Signal and response-bound regression coverage already exists in `tests/test_cli.py:158-247` and `tests/test_api.py:349-390`.
-- Native amd64 and arm64 CI runs pytest, Ruff, and network-disabled Docker smoke checks: `.github/workflows/ci.yml:14-62`.
-- Format references:
-  - [W3C WebVTT syntax](https://www.w3.org/TR/webvtt1/#syntax): UTF-8, `WEBVTT` header, ordered timed cues, dot-separated milliseconds, end later than start, and cue text syntax.
-  - [Library of Congress SubRip description](https://www.loc.gov/preservation/digital/formats/fdd/fdd000569.shtml): numbered blocks, comma-separated milliseconds, timing arrow, text, and blank-line separators. This is a format description, not a normative SRT standard.
-
-Container source paths above are evidence from the installed image. Recheck these contracts when changing the pinned upstream base.
+- `Settings.max_duration` defaults to 600 s and caps probe duration (`app/settings.py:12`,
+  `app/conversion.py:204`). `required_scratch_bytes` reserves two upload copies plus one
+  decoded WAV (`app/settings.py:48-55`).
+- Conversion decodes the whole input to a mono 16 kHz WAV and yields it from
+  `prepared_audio` (`app/conversion.py:178-272`). The decoded byte cap is
+  `ceil(max_duration * 32000)`.
+- CLI converts, then runs the upstream entrypoint once per invocation
+  (`app/cli.py:164`, `app/cli.py:204-205`). Managed exports capture stdout and render
+  locally (`app/cli.py:212-247`).
+- HTTP converts, sends one upstream request (`app/api.py:316`), and renders exports with
+  `render_transcript` (`app/api.py:330`). Request/format mapping lives in
+  `_output_request` (`app/api.py:55`).
+- `Worker.transcribe` posts one file and refuses a body over 4 MiB
+  (`app/lifecycle.py:124-140`). `transcript.py` holds the 4 MiB merged/rendered limit and
+  validates segment order (`app/transcript.py:75`, `app/transcript.py:86`, `app/transcript.py:157`).
+- The upstream CPU engine already segments long recordings internally and stitches them
+  (https://github.com/fermionresearch/phonon/blob/main/docs/cpu.md). Adapter chunking adds
+  nothing to recognition accuracy. Its purpose is to keep each upstream call short, so
+  per-call inference time and response size stay bounded as total duration grows. It does
+  not reduce total scratch in this design, because the full converted WAV is still written.
+- Measured locally in this deployment: 297 s of audio transcribed in 13 s wall time on
+  2 threads, about 23x realtime. One hour is about 3 minutes of inference.
 
 ## Decisions
 
-### Interfaces and compatibility
-
-The user selected CLI and HTTP support and approximate target-duration grouping.
-
-CLI adapter-owned options, after `MODEL FILE`:
-
-```text
---output-format {txt,srt,vtt,json}
---segment-duration SECONDS
---output PATH
-```
-
-- No new options: preserve existing stdout/stderr, argument forwarding, exit status, and signal behavior. Existing `--json` continues to work.
-- `--output-format json` requests upstream CLI JSON. `--json` with that format is allowed and must not result in duplicate upstream flags. `--json` with explicit `txt`, `srt`, or `vtt` is a usage error before inference.
-- `--segment-duration` alone selects TXT output. With `--json` or `--output-format json`, it adds grouped output records to JSON as described below.
-- `--output` alone preserves the native choice: plain text normally, JSON with `--json`. It does not infer format from the filename extension. `--output -` means stdout.
-- Consume only the three adapter-owned options; preserve all other upstream arguments and their order. Reject missing values and duplicate adapter-owned options. Extend `transcribe --help`; keep unrelated native command dispatch unchanged.
-- Output is UTF-8. Managed TXT output ends in one newline when nonempty. Preserve inherited upstream stderr for progress and diagnostics. File output suppresses transcript stdout.
-
-HTTP request contract:
-
-```text
-response_format = json | verbose_json | text | txt | srt | vtt
-segment_duration = finite positive number of seconds, optional
-```
-
-- Existing requests without new formats or grouping keep current response behavior. Keep `text` as the existing format name; `txt` is an adapter-supported alias.
-- Consume `segment_duration` locally. Never forward it as an upstream inference parameter. Do not accept an output path or write client-selected server files.
-- SRT/VTT and any grouping request need `verbose_json` internally. Do not request word timestamps just to group segments. Preserve all unrelated supported request fields.
-- For grouped `response_format=json`, return `text`, `output_segments`, and `output_segment_count`. Do not unexpectedly expose the internal verbose response as ordinary JSON.
-- For grouped `verbose_json`, preserve all native fields and add `output_segments` and `output_segment_count`. For grouped CLI JSON, do the same. Native `segments`, `segment_count`, words, and `x_fermion` stay unchanged: output groups are not decoder segments.
-- MIME types: TXT `text/plain; charset=utf-8`, SRT `application/x-subrip; charset=utf-8`, VTT `text/vtt; charset=utf-8`, JSON `application/json`. Preserve upstream non-success status, body, and content type without attempting export.
-
-These are additive adapter contracts. Do not add an upstream-looking `--response-format` CLI flag: existing unknown arguments must still pass through.
-
-### Shared transcript processing
-
-Create a standard-library-only module, `app/transcript.py`, for shared parsing, validation, grouping, and serialization. No new third-party dependency or lock-file change is expected.
-
-- Use an internal immutable cue type with `start`, `end`, and `text`. Accept both observed CLI JSON and HTTP verbose JSON at the boundary. Retain the original JSON mapping separately for metadata-preserving output.
-- Validate JSON structure and text types. Timed operations require a segment list and finite numeric, non-Boolean timestamps with `0 <= start < end`. Require ordered, non-overlapping segments; reject invalid timing rather than sorting, clamping, or estimating it. Do not fabricate cues from total duration or word counts.
-- No timed segments with nonempty transcript text is an export error for SRT/VTT or grouping. A genuine empty transcript with absent or empty segments is valid: empty TXT/SRT, `WEBVTT\n\n` for VTT, and empty output groups for grouped JSON. Blank-text segments do not create output cues.
-- TXT without grouping uses top-level transcript text. Grouped TXT renders one paragraph per output group, separated by a blank line, without timestamp labels.
-- Keep original transcript text and native metadata unchanged in JSON. Grouped record text joins stripped constituent segment text with a single space. Do not claim byte-identical reconstruction of original whitespace.
-- Invalid/missing timestamp data is an adapter output error: CLI exit 1 with stderr only; HTTP 502 with a generic error. Invalid caller options are CLI exit 2 or HTTP 400. These errors do not restart a healthy HTTP inference worker.
-- Normalize expected UTF-8/JSON decoding, excessive nesting (`RecursionError`), structure, and numeric-conversion failures into `TranscriptError`. This includes finite but unrepresentable timestamp values such as `1e308`. Catch `TranscriptError` before HTTP's multipart `ValueError`/`UnicodeError` handler and general worker-recovery handler. Do not expose upstream transcript content in errors.
-
-### Target-duration grouping
-
-Grouping changes presentation only. It does not split audio, rerun inference, split source segments, or estimate word positions.
-
-Use this deterministic rule for a positive target `T`:
-
-1. Start a group at the first nonblank source segment.
-2. Append complete consecutive segments until `group.end - group.start >= T`, then emit the group.
-3. Before appending, if the gap from the current group end to the next segment start is `>= T`, emit the current group first. Do not bridge a silence as long as the target.
-4. Emit the final remaining group, even when shorter than `T`.
-5. A source segment already longer than `T` remains one group. Targets smaller than upstream segment duration cannot produce finer boundaries.
-
-Each group is `{id, start, end, text}`, with zero-based sequential IDs, the first constituent start, and the last constituent end. Without a target, subtitle export uses source segments as individual cues. Grouping preserves the outer source boundaries, not every internal cue boundary. It is not an exact-duration or maximum-duration promise.
-
-### Subtitle rendering
-
-- SRT: one-based consecutive cue numbers, `HH:MM:SS,mmm --> HH:MM:SS,mmm`, payload, and a blank line.
-- VTT: `WEBVTT` and a blank line, then `HH:MM:SS.mmm --> HH:MM:SS.mmm`, payload, and a blank line. Cue identifiers are not needed.
-- Convert seconds to integer milliseconds once with documented half-up rounding, including carries across seconds, minutes, and hours. Reject a cue whose rounded end is not later than its rounded start; do not invent timing.
-- Preserve literal transcript content rather than interpreting it as subtitle markup. Collapse payload whitespace to one line, replace NUL with U+FFFD, and escape `&`, `<`, and `>` for subtitle payloads. This prevents embedded blank lines, timing arrows, or tags from creating cue structure. TXT and JSON are not subtitle-escaped.
-- Do not add styling, speaker attribution, forced line-width rules, translation, or subtitle-quality claims. Approximate long groups may be unsuitable for readable on-screen subtitles; document that trade-off.
-
-### Bounded capture and safe file output
-
-- Preserve the existing uncaptured CLI path when no new option is used.
-- Managed CLI export/grouping captures upstream JSON stdout while leaving stderr inherited. Output-file-only mode captures native stdout. Enforce a shared 4 MiB input/output transcript byte limit. Reject invalid JSON or an oversized result before emitting transcript output.
-- Define the shared limit in `app/transcript.py` and use it as the unchanged default for `Worker.response_limit`. Enforce it again after HTTP serialization. An oversized managed CLI result returns 1; oversized HTTP export returns 502. Do not raise model/media limits as part of this feature.
-- Drain CLI stdout incrementally using selectors while polling the child and preserving existing signal deadlines. Do not use unbounded `communicate()`, accumulate unbounded bytes, or block forever on a pipe held open by a descendant. On output-limit failure, stop the process group and clean up.
-- `--output PATH` refuses an existing destination, including symlinks. Do not add an overwrite option in this change. Require an existing parent directory; do not create directories automatically.
-- Stage file output in a private temporary file in the destination directory. Publish only after successful upstream completion, validation, serialization, and close. Use atomic no-clobber publication with `os.link` followed by removal of the staging file on supported Linux filesystems. Fail clearly if no-clobber publication is unsupported; do not fall back to truncating or replacing the destination.
-- Check obvious destination errors before inference. Recheck atomically at publication to handle races. Never remove a competing destination or the original media. Remove only the staging file owned by this invocation on failure, cancellation, or a nonzero upstream exit.
-- Successful `os.link` is the file-publication commit point. Before that point, failures and cancellation leave no final destination created by this invocation. After that point, retain the complete published file even if staging-file removal fails; report a stderr cleanup warning and keep a successful exit status. A signal received after publication may return its signal-derived status, with a diagnostic that the complete file was published. Never roll back by deleting the destination.
-- Managed post-processing must check the recorded shutdown signal before emitting stdout and immediately before the publication commit point. A signal during parsing, rendering, or staging must prevent publication if received before commit and return `128 + signum`. Keep this check even after the inference child has exited. Protect the final signal check and atomic link from a signal-handler race, for example by masking shutdown signals across those two operations and treating deferred delivery as post-commit. Stdout is not transactional: a downstream pipe failure or interruption during the final write can leave partial consumer output; file output supplies atomic publication.
-- Preserve nonzero upstream exit status. In managed modes, discard captured transcript bytes on upstream failure and leave no final output file. Diagnostic messages still go to stderr.
+1. Split the converted WAV at detected silence, not at fixed offsets. Search backwards
+   from the target boundary within a 30 s window, using 20 ms RMS windows, a -40 dBFS
+   threshold, and a minimum pause of 0.3 s. Cut at the pause midpoint. When no pause is
+   found, cut at the target. Rationale: no word is clipped, so the merge needs no overlap
+   or de-duplication. Alternatives rejected: fixed cuts with overlap and dedupe add word
+   reconciliation heuristics that can still drop or repeat words.
+2. Keep the whole input as one converted WAV, then split it. This reuses the validated
+   conversion path and gives sample-accurate cuts. Scratch cost is one upload copy, the
+   full WAV, and one chunk WAV at a time. Chunking does not avoid the full WAV, so it is
+   not a scratch optimization. Alternative rejected: decode each chunk from the source,
+   which avoids the full WAV but repeats decoding and silence scanning.
+3. Total limit is 3600 s (`max_duration`), chunk target is 600 s (`chunk_duration`).
+   SRT, VTT, JSON, and TXT render from the merged verbose JSON, so exports stay consistent.
+4. Chunking activates only when the converted WAV is longer than `chunk_duration`.
+   Otherwise both paths are untouched.
+5. Ask upstream for `verbose_json` (HTTP) or `--json` (CLI) only in chunked mode, then
+   merge and render the client's requested format from the merged data.
+6. Fail closed. A failed, disconnected, or timed-out chunk returns its status and no
+   partial transcript. File publication stays atomic.
+7. Add no dependency and do not parse `ffmpeg silencedetect` logs. RMS scanning of the
+   WAV is deterministic and testable.
+8. `inference_timeout` stays 900 s and applies per chunk. Upload and conversion timeouts
+   are unchanged because input size and single-pass conversion time are still bounded.
 
 ## Scope
 
 In scope:
 
-- Shared serializers and deterministic target-duration output grouping.
-- CLI options, bounded stdout capture, safe output-file publication, and help.
-- HTTP format/grouping integration and rendered-response bounds.
-- No-model unit and integration tests, documentation, and an Unreleased changelog entry.
+- Chunk planning, splitting, and merging for both entry points.
+- Settings and scratch accounting.
+- Tests with synthetic audio and fake upstream responses.
+- Docs and changelog.
 
 Out of scope:
 
-- Audio chunking, exact-duration splitting, inference changes, word alignment, diarization, or recognition corrections.
-- Browser UI, asynchronous jobs, batch processing, persistent HTTP result files, output-directory creation, or overwrite support.
-- New CLI inference timeouts, unrelated resource-limit changes, base-image upgrades, vulnerability remediation, releases, or image publication.
+- Overlap de-duplication, parallel chunk inference, streaming partial results.
+- More than 1 hour, and merged output above the existing 4 MiB limit.
+- Language detection or model changes.
+- Reusing one upstream server process for CLI chunks (see Open Questions).
 
 ## Tasks
 
-- [x] **1. Implement shared transcript processing with focused tests.** Add immutable cue and output-option types, `TranscriptError`, observed-schema parsing, timestamp validation, the exact grouping algorithm above, grouped JSON augmentation, TXT/SRT/VTT serialization, and the shared 4 MiB byte limit. Keep native metadata separate from output groups. Include fixtures for both observed upstream shapes with explicit source provenance in test comments. Test Unicode, invalid UTF-8, deeply nested JSON, escaping, blank/empty content, coarse segments, silence gaps, tiny/invalid targets, Boolean/NaN/infinite and huge finite timestamps, out-of-order and overlapping segments, hour/minute rounding carries, sub-millisecond collapse, and unchanged metadata/word arrays. Use byte-for-byte format assertions, not snapshots generated by the code under test. **Files:** new `app/transcript.py`, new `tests/test_transcript.py`. **Seam:** pure parser/grouping/render functions. **Verify:** `uv run --frozen pytest tests/test_transcript.py`.
+- [ ] Task 1: Extend settings and scratch accounting.
+  **Files:** `app/settings.py`, `tests/test_settings.py`, `tests/test_cli.py`.
+  Add `chunk_duration: float = 600.0` and change `max_duration: float = 3600.0`.
+  Add `chunk_output_bytes` as `ceil(chunk_duration * 32000) + 65536`, and include it in
+  `required_scratch_bytes` after `max_output_bytes`. Change `scratch_budget_bytes` default
+  to `384 * 1024**2` (2x100 MiB + 3600 s WAV + 600 s chunk WAV is about 329 MiB).
+  `__post_init__` must reject a chunk duration above `max_duration`.
+  **Seam:** `Settings(...)` construction and `Settings.from_env()`.
+  **Verify:** update `tests/test_settings.py:12` (`3600`), `tests/test_settings.py:15`
+  (`384 * 1024**2`), the required formula at `tests/test_settings.py:16-18` (add
+  `chunk_output_bytes`), and `tests/test_settings.py:57` to
+  `768 * 1024**2` because 2x329 MiB now exceeds 512 MiB. Update the
+  `scratch_budget_bytes` in the CLI fixture at `tests/test_cli.py:48` to
+  `512 * 1024**2`. Add environment and rejection cases for `chunk_duration`.
 
-- [x] **2. Add managed CLI options and bounded output capture.** Extend `main`/`_transcribe` without replacing the legacy no-option path. Strip adapter-owned options, validate conflicts and destinations before media processing, request upstream JSON only when needed, and preserve unrelated argument order. Add bounded nonblocking stdout draining and reuse the current signal/process-group cleanup contract. Preserve upstream nonzero statuses and do not print partial managed output. Extend fake executables to emit valid CLI transcript JSON, malformed and oversized stdout, nonzero status, delayed output, and a descendant holding stdout open. Keep existing native delegation and signal tests passing. **Files:** `app/cli.py`, `tests/test_cli.py`. **Seam:** `cli.main` plus the existing fake upstream subprocess. **Verify:** `uv run --frozen pytest tests/test_cli.py tests/test_transcript.py`.
+- [ ] Task 2: Add `app/chunking.py`.
+  **Files:** `app/chunking.py`, `tests/test_chunking.py`.
+  Constants: `SEARCH_SECONDS = 30.0`, `WINDOW_SECONDS = 0.02`, `SILENCE_DBFS = -40.0`,
+  `SILENCE_SECONDS = 0.3`.
+  Public functions:
+  - `wav_duration(path: Path) -> float` returns `frames / rate`.
+  - `plan_cuts(source: Path, target: float) -> list[tuple[int, int]]` streams 20 ms
+    windows with `wave`, tracks silence runs, and returns contiguous sample ranges. For
+    each chunk start, the boundary is `start + target`; the search window is
+    `[boundary - 30 s, boundary]`, clipped to the chunk start. The cut is the midpoint of
+    the latest silence run whose midpoint falls in that window, else the boundary. The
+    final range ends at the last frame.
+  - `split_wav(source: Path, directory: Path, target: float) -> Iterator[tuple[float, Path]]`
+    writes `chunk-0001.wav` onward with `wave`, yields `(start_seconds, path)`, and deletes
+    the chunk after the consumer resumes. Copy uses bounded `framerate * 60` blocks.
+  - `merge_transcripts(parts: Sequence[tuple[float, dict]]) -> dict` offsets every
+    segment and word `start`/`end` by the chunk start, renumbers segment ids from 0,
+    concatenates `text` parts with one space after stripping, sets `text`, `duration`
+    (`max(offset + chunk duration)`, falling back to the last segment end),
+    `segment_count`, and updates `x_fermion.segment_count` when present. Keep other
+    first-chunk metadata. Raise `TranscriptError` for missing or non-numeric times.
+  Add the boundary comment: `shortcut: a hard cut is used when no 0.3 s pause exists in the 30 s search window; revisit if word clipping is reported.`
+  **Seam:** direct unit tests with generated WAVs and literal upstream JSON.
+  **Verify:** cuts land inside generated silences, every sample is covered once, hard cut
+  fallback works for a continuous tone, offsets and ids merge correctly.
 
-- [x] **3. Add safe CLI file output.** Implement destination staging and atomic no-clobber publication. Test plain/native JSON output-file-only mode, each explicit export format, `--output -`, Unicode/spaced paths, existing regular files, symlinks, input equal to output, a destination created during inference, read-only or missing parents, unsupported publication, malformed/oversized output, upstream failure, signals during inference and post-processing, and an injected staging-unlink failure after commit. Verify pre-commit signals prevent stdout emission/publication and post-commit cleanup failure preserves the complete destination. For permission tests, mock the failure or use a subprocess as needed so tests remain valid under root. Assert source and existing destination bytes stay unchanged, stdout stays empty for file output, and staging files are removed on every failure. **Files:** `app/cli.py`, `tests/test_cli.py`. **Seam:** `cli.main` and real temporary destination directories, with injected failure seams where necessary. **Verify:** `uv run --frozen pytest tests/test_cli.py`.
+- [ ] Task 3: Wire HTTP chunking.
+  **Files:** `app/api.py`, `tests/test_api.py`.
+  After `audio` is prepared, compute `wav_duration(audio)`. When it is at most
+  `settings.chunk_duration`, keep the current path. Otherwise, copy `upstream_fields`, set
+  `response_format` to `verbose_json`, iterate `split_wav`, and for each chunk await
+  `worker.transcribe` while watching `disconnect_task` as today. Stop and return the
+  upstream status/body unchanged on the first non-success. Parse each body with
+  `parse_transcript`, merge, then render with
+  `render_transcript(json.dumps(merged).encode(), options, json_style=style)` using the
+  `json_style` that `_output_request` returned. When `_output_request` returned no
+  options, map the client format: `json` and `verbose_json` to `OutputOptions("json")`
+  with native style, `text` and `txt` to `OutputOptions("txt")`.
+  Keep the 4 MiB `ensure_limit` behavior. Set `managed_output = True` in the chunked
+  branch so a merge or render overflow releases capacity without restarting the worker. A
+  chunk timeout uses the existing `recover` path before returning 504.
+  **Seam:** `create_app` with `FakeWorker` and the monkeypatched `converted` context
+  (`tests/test_api.py:15-78`), with `settings.chunk_duration` set below the synthetic WAV
+  duration.
+  **Verify:** two fake chunks produce one merged JSON with offset segments, and one failed
+  chunk returns its status with no merged body.
 
-- [x] **4. Integrate HTTP export and grouping.** Add scalar `segment_duration` to the multipart allowlist. Validate supported new options before conversion/inference, map `txt` to text semantics, and request `verbose_json` internally only when timing data is needed. Never forward `segment_duration`. Preserve native no-option response behavior and upstream non-success responses. Render successful managed responses through the shared module and enforce both existing upstream and new serialized-output bounds. Catch transcript-format errors separately so they do not enter worker recovery. Test grouped JSON/verbose JSON metadata, TXT paragraphs, SRT/VTT MIME/body, invalid/duplicate options, missing timestamps, malformed JSON, output overflow, and a successful subsequent request after each formatting failure. Retain auth, capacity, timeout, cancellation, cleanup, and worker-recovery regression tests. **Files:** `app/api.py`, `app/lifecycle.py`, `tests/test_api.py`. **Seam:** `create_app` with `FakeWorker`/`run_case`; `httpx.MockTransport` for worker byte bounds. **Verify:** `uv run --frozen pytest tests/test_api.py tests/test_transcript.py`.
+- [ ] Task 4: Wire CLI chunking.
+  **Files:** `app/cli.py`, `tests/test_cli.py`.
+  After entering `prepared_audio`, compute `wav_duration(audio)`. When it exceeds
+  `settings.chunk_duration`, create a `chunks-` temporary directory beside the WAV, and for
+  each yielded chunk run the upstream entrypoint with `--json` added when absent plus the
+  user's forwarded options. Capture with `_capture`, check signals and deadlines per
+  chunk, parse with `parse_transcript`, and merge. Render the merged JSON with the
+  `_export_options` result. When no format was requested, use `OutputOptions("json")` if
+  `--json` was passed, else `OutputOptions("txt")`. Write to stdout or publish with the
+  existing `_publish`. Return the first failing chunk status and publish nothing.
+  The signal handler already targets the current `child`, so reassigning it per chunk is
+  safe.
+  **Seam:** `cli.main` with the `fake_upstream` helper (`tests/test_cli.py:30-79`).
+  **Verify:** an 11 s synthetic WAV with `chunk_duration` below its length yields two
+  upstream calls and one merged text, SRT, and JSON result; a failing second call returns
+  its status and publishes no file.
 
-- [x] **5. Document and run acceptance checks.** Update the CLI/HTTP contracts, grouping limitations, UTF-8 formats, no-clobber behavior, 4 MiB managed output limit, errors, and native-vs-output segment fields. Include writable `/results` Docker mount examples because `/data` remains read-only; include `curl -F response_format=srt -F segment_duration=30 -o transcript.srt`. State that JSON format is explicit and not inferred from output extension. Keep README short with a link to detailed examples. Add a Keep a Changelog Unreleased entry. Run focused tests and the full no-model suite; use existing native CI for architecture coverage rather than introducing a model requirement. **Files:** `docs/guide.md`, `README.md`, `CHANGELOG.md`. **Seam:** documented CLI/HTTP examples and existing CI. **Verify:** commands in Verification; confirm help and docs describe the same option names and defaults.
+- [ ] Task 5: Update docs, changelog, and limits text.
+  **Files:** `docs/guide.md`, `README.md`, `CHANGELOG.md`.
+  Update the limits table rows for `MAX_DURATION` (3600), `SCRATCH_BUDGET_BYTES`
+  (402653184), and add `CHUNK_DURATION` (600). Replace the required-scratch formula with
+  `MAX_CONCURRENCY * (2 * MAX_UPLOAD_BYTES + decoded_output_limit + chunk_output_limit)`.
+  Add a long-input paragraph: silence cuts near 10 minutes, 1 hour total, fail-closed
+  behavior, 4 MiB merged transcript limit, per-chunk inference timeout, and one model load
+  per chunk on the CLI. State that the 100 MiB upload default still applies: larger video
+  needs `MAX_UPLOAD_BYTES` plus proportional scratch and tmpfs. Add one README sentence
+  and one `CHANGELOG` Added entry.
+  **Verify:** every claim matches the implemented behavior; the new limits table values
+  match `Settings`; the long-input section is linked from `README.md`.
 
-Use scoped Conventional Commits for independent completed tasks. Do not commit generated transcripts, model files, or test cache data. Do not publish a new image as part of implementation without a separate request.
+- [ ] Task 6: Verify end to end.
+  **Files:** none.
+  Run `.venv/bin/python -m pytest -q` and `.venv/bin/python -m ruff check app tests scripts`.
+  Build the image and start the server with the cached model. Create an 11-minute WAV by
+  looping a known speech clip, and confirm two chunks, merged TXT, and SRT with increasing
+  timestamps. Repeat once with a 61-minute WAV to confirm seven chunks, unchanged total
+  words, and no boundary loss. Confirm `/ui-config` now reports 3600 s.
+  **Verify:** exact command output captured in the final report; no scratch files remain.
 
 ## Verification
 
-Run these during implementation, not as claims about this plan-only change:
+- Unit tests cover cut planning, split coverage, merge offsets, HTTP multi-call merge, and
+  CLI multi-call merge.
+- Full suite and Ruff pass.
+- Real 11-minute and 61-minute runs produce one transcript, with no missing or repeated
+  boundary words and monotonic SRT times.
+- Startup rejects inconsistent `chunk_duration` and scratch settings.
 
-```sh
-uv run --frozen pytest tests/test_transcript.py tests/test_cli.py tests/test_api.py
-uv run --frozen pytest
-uv run --frozen ruff check app tests scripts/release-inference.py
-uv run --frozen ruff format --check app tests scripts/release-inference.py
-uv run --frozen python -m compileall -q app scripts
-uv run --frozen pyright app
-git diff --check
-```
+## Open Questions
 
-First confirm the available Pyright binary. Pyright is configured in `pyproject.toml`, but is not a declared development dependency; if unavailable, use the active pi-lens LSP probe on changed application files rather than installing a new tool without approval. Run pi-lens delta diagnostics after code edits and full application diagnostics before completion. Existing native CI supplies amd64/arm64 test and network-disabled Docker smoke coverage. A local image build is optional, not a requirement to download new base layers or models.
-
-Acceptance criteria:
-
-1. Existing CLI commands and HTTP requests without new options retain behavior and original regression tests pass.
-2. CLI and HTTP produce equivalent TXT/SRT/VTT cue content from equivalent CLI/verbose JSON fixture data.
-3. A 30-second target merges complete segments according to the documented algorithm; it neither splits a source segment nor bridges a silence of 30 seconds or more.
-4. JSON grouping adds output records without altering native segment counts, timings, words, or model metadata.
-5. File output produces complete UTF-8 content with no transcript stdout. Pre-commit failure leaves no final file created by this invocation and does not overwrite a competing file. Cleanup removes staging and media scratch files on normal failure paths. A post-commit cleanup error keeps the complete final file and emits a warning rather than attempting rollback.
-6. Logs never enter managed JSON/subtitle stdout. Malformed output and over-limit output fail before emission/publication, without partial exports or stalled child processes. Expected parser and numeric failures produce `TranscriptError`, not HTTP upload errors or worker recovery.
-7. HTTP export failures return 502, release capacity, clean scratch files, and do not restart a healthy worker. Upstream failures remain unchanged.
-8. No new inference, model downloads, dependencies, or publishing actions are required for automated acceptance.
-
-## Implementation Record
-
-All five tasks are complete. The existing native CLI path remains uncaptured. Managed native JSON validates before publication without changing its original bytes. Dedicated upstream response-limit errors avoid worker recovery for export requests while preserving native no-option recovery behavior. File-publication state remains visible through post-commit signal and cleanup handling.
-
-Offline acceptance passed on Python 3.13.7: **333 tests**, Ruff lint, Ruff format check, compileall, standalone `pyright app` (zero errors/warnings), and `git diff --check`. No dependencies or lock files changed. No models, live inference, image builds, releases, or publication were required. Native amd64/arm64 CI was not run locally or dispatched as part of this implementation.
-
-Independent reviews covered Standards and Spec. Standards found no hard violations or material concerns; an optional suggestion to consolidate the legacy signal loop was left unchanged to preserve the existing native path. Spec review identified upstream capture overflow recovery, native output-only JSON validation, and late post-publication signal diagnostics. All three were fixed with regression tests and passed follow-up review. An existing test's PID-marker race was also fixed by atomically publishing the marker.
-
-Active delta and full LSP probes ran. The final full probe scanned all eight application files but continued to report three unresolved-import diagnostics for the new `transcript` module, despite passing runtime imports, tests, and standalone Pyright. This is a remaining LSP discovery discrepancy, not a claim of clean LSP results. An auxiliary AST heuristic flags `os.access` in destination preflight; its `OSError` is handled by `main`. No diagnostic suppression was added.
+- CLI chunking runs the upstream entrypoint once per chunk, so the model loads per chunk.
+  If measurement shows this cost dominates, switch the chunked CLI path to one loopback
+  `fermion serve` process and reuse it. Decide after Task 6 timing.

@@ -45,7 +45,7 @@ def fake_upstream(tmp_path):
 
 @pytest.fixture
 def configured(monkeypatch, tmp_path, fake_upstream):
-    settings = Settings(scratch_dir=tmp_path / "scratch", scratch_budget_bytes=256 * 1024**2)
+    settings = Settings(scratch_dir=tmp_path / "scratch", scratch_budget_bytes=2304 * 1024**2)
     monkeypatch.setattr(cli, "UPSTREAM_ENTRYPOINT", str(fake_upstream))
     monkeypatch.setattr(cli.Settings, "from_env", lambda: settings)
     return settings
@@ -164,7 +164,7 @@ def test_signal_forwarding_and_cleanup(source, fake_upstream, tmp_path, signum, 
             "WAIT_FOR_SIGNAL": "1",
             "READY_FILE": str(ready),
             "PHONON_VIDEO_SCRATCH_DIR": str(tmp_path / "scratch"),
-            "PHONON_VIDEO_SCRATCH_BUDGET_BYTES": str(256 * 1024**2),
+            "PHONON_VIDEO_SCRATCH_BUDGET_BYTES": str(2304 * 1024**2),
         }
     )
     code = (
