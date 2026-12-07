@@ -21,12 +21,15 @@ Before you distribute a release, inspect the packages in the pinned container.
 The current source does not prove which software the image contains.
 
 This project's source and image do not include model weights. Model repositories
-have their own licenses and attribution requirements. The inspected upstream
-NOTICE identifies Phonon-2 / NVIDIA Parakeet-derived weights as CC-BY-4.0.
-It identifies Phonon-1 / Qwen-derived weights as Apache-2.0. Do not assume that
-these entries apply to every model or the current Phonon-2.5 release.
-Before deployment or redistribution, check the exact model revision and
-preserve the model license and NOTICE.
+have their own licenses and attribution requirements. The default model is
+Phonon-2.5 English (FermionResearch/Phonon-2.5-English), a CC-BY-4.0 derivative
+of NVIDIA parakeet-tdt-0.6b-v3. The weights repository NOTICE lists the changes.
+The optional `phonon-2.5` multilingual model is also CC-BY-4.0. The inspected
+upstream NOTICE identifies Phonon-2 / NVIDIA Parakeet-derived weights as
+CC-BY-4.0. It identifies Phonon-1 / Qwen-derived weights as Apache-2.0. Do not
+assume that these entries apply to every model. Before deployment or
+redistribution, check the exact model revision and preserve the model license
+and NOTICE.
 
 FFmpeg distribution terms depend on the build and linked codecs. Retain the
 installed Debian package copyright and license files under /usr/share/doc.

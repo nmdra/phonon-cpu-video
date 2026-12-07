@@ -371,7 +371,7 @@ def main() -> None:
     parser.add_argument("--fixture-sha256", required=True)
     parser.add_argument("--model-url", required=True)
     parser.add_argument("--model-sha256", required=True)
-    parser.add_argument("--model", default="phonon-2.5")
+    parser.add_argument("--model", default="phonon-2.5-en")
     parser.add_argument("--expected-words", required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()

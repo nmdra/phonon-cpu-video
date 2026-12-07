@@ -15,7 +15,7 @@ from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import parse_options_header
 from starlette.applications import Starlette
 from starlette.requests import ClientDisconnect, Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from .conversion import MediaError, prepared_audio
@@ -44,6 +44,7 @@ FIELDS = {
     "timestamp_granularities[]",
 }
 LIST_FIELDS = {"hotwords[]", "timestamp_granularities[]"}
+INDEX = Path(__file__).with_name("static") / "index.html"
 
 
 class IngressError(Exception):
@@ -383,8 +384,26 @@ def create_app(
                 directory.cleanup()
             active -= 1
 
+    async def index(request):
+        return FileResponse(
+            INDEX,
+            headers={"x-content-type-options": "nosniff", "referrer-policy": "no-referrer"},
+        )
+
+    async def ui_config(request):
+        return JSONResponse(
+            {
+                "model": model,
+                "auth_required": bool(key),
+                "max_upload_bytes": settings.max_upload_bytes,
+                "max_duration": settings.max_duration,
+            }
+        )
+
     app = Starlette(
         routes=[
+            Route("/", index),
+            Route("/ui-config", ui_config),
             Route("/health", health),
             Route("/v1/audio/transcriptions", transcribe, methods=["POST"]),
         ],

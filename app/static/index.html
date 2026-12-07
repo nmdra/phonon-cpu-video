@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phonon Transcriber</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f6f4;
+    --card: #ffffff;
+    --text: #1b1b1b;
+    --muted: #61615f;
+    --line: #d7d7d2;
+    --accent: #2f6f4f;
+    --accent-text: #ffffff;
+    --error: #a3312b;
+    --focus: #2f6f4f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161715;
+      --card: #1e201d;
+      --text: #ecece8;
+      --muted: #a3a39d;
+      --line: #373a35;
+      --accent: #7cc39b;
+      --accent-text: #10231a;
+      --error: #f08a84;
+      --focus: #7cc39b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 20px 56px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  section {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 20px;
+    margin-bottom: 20px;
+  }
+  .drop {
+    display: block;
+    border: 2px dashed var(--line);
+    border-radius: 8px;
+    padding: 30px 16px;
+    text-align: center;
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .drop.over { border-color: var(--accent); color: var(--text); }
+  .drop:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .drop strong { display: block; color: var(--text); margin-bottom: 4px; }
+  .drop input {
+    position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .file { margin-top: 12px; font-size: 0.95rem; color: var(--muted); }
+  .file span { color: var(--text); }
+  fieldset { border: 0; margin: 18px 0 0; padding: 0; }
+  legend { font-weight: 600; margin-bottom: 8px; padding: 0; }
+  .formats { display: flex; gap: 18px; flex-wrap: wrap; }
+  .formats label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .key { margin-top: 18px; }
+  .key label { display: block; font-weight: 600; margin-bottom: 6px; }
+  input[type="password"] {
+    width: 100%; padding: 10px 12px; font: inherit;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg); color: var(--text);
+  }
+  button {
+    font: inherit; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); padding: 10px 16px;
+    background: var(--bg); color: var(--text);
+  }
+  button:disabled { opacity: 0.55; cursor: default; }
+  button.primary {
+    background: var(--accent); color: var(--accent-text);
+    border-color: var(--accent); font-weight: 600;
+  }
+  .actions { display: flex; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
+  #status { margin: 16px 0 0; min-height: 1.5em; color: var(--muted); }
+  #status.error { color: var(--error); }
+  .result-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .result-head h2 { font-size: 1.1rem; margin: 0; }
+  .result-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  #transcript {
+    margin: 14px 0 0; padding: 14px;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+    max-height: 55vh; overflow: auto;
+    font: 0.95rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Phonon Transcriber</h1>
+  <p class="sub">Local CPU transcription. Files never leave this machine.</p>
+
+  <form id="form">
+    <section>
+      <label class="drop" id="drop" for="file">
+        <strong id="drop-title">Drop a video or audio file</strong>
+        <span id="drop-hint">or click to browse</span>
+        <input id="file" type="file" name="file"
+               accept=".wav,.mp3,.flac,.ogg,.mp4,.mov,.mkv,.webm,.avi,audio/*,video/*">
+      </label>
+      <p class="file" id="file-info" hidden></p>
+
+      <fieldset>
+        <legend>Output format</legend>
+        <div class="formats">
+          <label><input type="radio" name="format" value="txt" checked> TXT</label>
+          <label><input type="radio" name="format" value="srt"> SRT</label>
+          <label><input type="radio" name="format" value="vtt"> VTT</label>
+        </div>
+      </fieldset>
+
+      <div class="key" id="key-group" hidden>
+        <label for="key">API key</label>
+        <input id="key" type="password" autocomplete="off" spellcheck="false">
+      </div>
+
+      <div class="actions">
+        <button class="primary" id="submit" type="submit" disabled>Transcribe</button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+    </section>
+  </form>
+
+  <section id="result" hidden>
+    <div class="result-head">
+      <h2>Transcript</h2>
+      <div class="result-actions">
+        <button id="copy" type="button">Copy</button>
+        <button id="download" type="button">Download</button>
+      </div>
+    </div>
+    <pre id="transcript" tabindex="0"></pre>
+  </section>
+</main>
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const form = $("form");
+const fileInput = $("file");
+const drop = $("drop");
+const dropTitle = $("drop-title");
+const dropHint = $("drop-hint");
+const fileInfo = $("file-info");
+const keyGroup = $("key-group");
+const keyInput = $("key");
+const submit = $("submit");
+const status = $("status");
+const result = $("result");
+const transcript = $("transcript");
+
+let config = null;
+let selectedFile = null;
+let output = "";
+let outputExtension = "txt";
+let busy = false;
+
+function megabytes(bytes) {
+  return (bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 0 });
+}
+
+function minutes(seconds) {
+  const value = seconds / 60;
+  return value.toLocaleString(undefined, { maximumFractionDigits: value < 10 ? 1 : 0 });
+}
+
+function setStatus(message, isError = false) {
+  status.textContent = message;
+  status.className = isError ? "error" : "";
+}
+
+function showFile(file) {
+  selectedFile = file;
+  fileInfo.hidden = !file;
+  if (!file) {
+    fileInfo.textContent = "";
+    dropTitle.textContent = "Drop a video or audio file";
+    dropHint.textContent = "or click to browse";
+    submit.disabled = true;
+    return;
+  }
+  fileInfo.replaceChildren("Selected: ", Object.assign(document.createElement("span"), { textContent: file.name }),
+    ` (${megabytes(file.size)} MB)`);
+  dropTitle.textContent = "Ready to transcribe";
+  dropHint.textContent = file.name;
+  const limit = config ? config.max_upload_bytes : 0;
+  if (file.size === 0) {
+    setStatus("That file is empty.", true);
+    submit.disabled = true;
+  } else if (limit && file.size > limit) {
+    setStatus(`That file is larger than the ${megabytes(limit)} MB limit.`, true);
+    submit.disabled = true;
+  } else {
+    submit.disabled = false;
+  }
+}
+
+function clearResult() {
+  output = "";
+  result.hidden = true;
+  transcript.textContent = "";
+}
+
+fileInput.addEventListener("change", () => {
+  clearResult();
+  setStatus("");
+  showFile(fileInput.files[0] || null);
+});
+
+for (const event of ["dragenter", "dragover"]) {
+  drop.addEventListener(event, (e) => {
+    e.preventDefault();
+    drop.classList.add("over");
+  });
+}
+for (const event of ["dragleave", "drop"]) {
+  drop.addEventListener(event, (e) => {
+    e.preventDefault();
+    drop.classList.remove("over");
+  });
+}
+drop.addEventListener("drop", (e) => {
+  const file = e.dataTransfer.files[0] || null;
+  if (!file) return;
+  clearResult();
+  setStatus("");
+  showFile(file);
+});
+// Stop the browser from opening files dropped outside the drop zone.
+for (const event of ["dragover", "drop"]) {
+  window.addEventListener(event, (e) => e.preventDefault());
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!selectedFile || busy || !config) return;
+  const format = form.querySelector('input[name="format"]:checked').value;
+  const headers = {};
+  if (config.auth_required) {
+    if (!keyInput.value) {
+      setStatus("Enter the API key.", true);
+      keyInput.focus();
+      return;
+    }
+    headers.Authorization = `Bearer ${keyInput.value}`;
+  }
+  busy = true;
+  clearResult();
+  submit.disabled = true;
+  form.querySelectorAll("input").forEach((element) => { element.disabled = true; });
+  submit.textContent = "Transcribing...";
+  setStatus("Uploading and transcribing on the CPU. This can take several minutes.");
+
+  const body = new FormData();
+  body.append("file", selectedFile, selectedFile.name);
+  body.append("model", config.model);
+  body.append("response_format", format);
+
+  try {
+    const response = await fetch("/v1/audio/transcriptions", {
+      method: "POST",
+      headers,
+      body,
+    });
+    if (!response.ok) {
+      let message = `Request failed (${response.status}).`;
+      try {
+        const data = await response.json();
+        if (data && data.error) message = data.error;
+      } catch (_) { /* keep the status message */ }
+      throw new Error(message);
+    }
+    output = await response.text();
+    outputExtension = format;
+    transcript.textContent = output;
+    result.hidden = false;
+    setStatus("Done.");
+  } catch (error) {
+    setStatus(error.message || "Transcription failed.", true);
+  } finally {
+    busy = false;
+    submit.textContent = "Transcribe";
+    form.querySelectorAll("input").forEach((element) => { element.disabled = false; });
+    submit.disabled = !selectedFile;
+  }
+});
+
+$("copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(output);
+    setStatus("Copied to the clipboard.");
+  } catch (_) {
+    setStatus("Copy failed. Select the text and copy it manually.", true);
+  }
+});
+
+$("download").addEventListener("click", () => {
+  const base = selectedFile ? selectedFile.name.replace(/\.[^.]+$/, "") : "transcript";
+  const url = URL.createObjectURL(new Blob([output], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${base}.${outputExtension}`;
+  link.click();
+  URL.revokeObjectURL(url);
+});
+
+(async () => {
+  try {
+    const response = await fetch("/ui-config");
+    if (!response.ok) throw new Error();
+    config = await response.json();
+  } catch (_) {
+    setStatus("Cannot reach the transcription server.", true);
+    return;
+  }
+  keyGroup.hidden = !config.auth_required;
+  if (!selectedFile && config.max_upload_bytes && config.max_duration) {
+    dropHint.textContent =
+      `or click to browse. Up to ${megabytes(config.max_upload_bytes)} MB and ${minutes(config.max_duration)} minutes.`;
+  }
+})();
+</script>
+</body>
+</html>

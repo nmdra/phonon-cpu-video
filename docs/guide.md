@@ -19,14 +19,14 @@ docker run --rm \
   -v "$PWD:/data:ro" \
   -v phonon-cache:/home/phonon/.cache \
   phonon-cpu-video:local \
-  transcribe phonon-2.5 /data/meeting.mp4 --json
+  transcribe phonon-2.5-en /data/meeting.mp4 --json
 ```
 
 The adapter accepts `transcribe MODEL FILE [upstream options]`. It converts the input to a private temporary WAV. It then invokes the original entrypoint. Without adapter output options, it preserves native stdout, stderr, arguments, and exit status. It removes temporary files after the command. Conversion diagnostics go to stderr. Supported inputs are WAV, MP3, FLAC, Ogg, MP4/MOV, Matroska/WebM, and AVI. The adapter uses content, not the file extension, to identify the format. The first audio stream is selected. Video with no audio and unknown/nonfinite duration are rejected. The adapter also normalizes WAV. All supported inputs use the same validated path.
 
 Commands other than `transcribe` and `serve-video` delegate to the original entrypoint. Native `serve` remains unchanged, including upstream streaming support and authentication behavior. Use native `serve` only with deployment controls appropriate to upstream.
 
-The first inference run can download model weights. Mount the cache for persistence. For an offline model, pass an upstream-compatible model directory mounted into the container instead of a model name. This project does not redistribute model weights.
+The first inference run can download model weights. Mount the cache for persistence. For an offline model, pass an upstream-compatible model directory mounted into the container instead of a model name. This project does not redistribute model weights. The examples use `phonon-2.5-en`, the English-only model. Pass `phonon-2.5` for 25 languages.
 
 ### Transcript exports and output files
 
@@ -47,7 +47,7 @@ docker run --rm \
   -v "$PWD:/data:ro" \
   -v phonon-cache:/home/phonon/.cache \
   phonon-cpu-video:local \
-  transcribe phonon-2.5 /data/meeting.mp4 --output-format srt
+  transcribe phonon-2.5-en /data/meeting.mp4 --output-format srt
 ```
 
 File output needs a separate writable mount because `/data` remains read-only. Create `results` on the host first and grant the container's `phonon` user (UID 1001) write access through ownership or an ACL. The adapter does not create parent directories.
@@ -60,7 +60,7 @@ docker run --rm \
   -v "$PWD/results:/results" \
   -v phonon-cache:/home/phonon/.cache \
   phonon-cpu-video:local \
-  transcribe phonon-2.5 /data/meeting.mp4 \
+  transcribe phonon-2.5-en /data/meeting.mp4 \
   --output-format vtt --segment-duration 30 --output /results/meeting.vtt
 ```
 
@@ -88,12 +88,12 @@ No API key is needed for local personal use:
 ```sh
 docker run --rm -p 127.0.0.1:8000:8000 \
   -v phonon-cache:/home/phonon/.cache \
-  phonon-cpu-video:local serve-video phonon-2.5
+  phonon-cpu-video:local serve-video phonon-2.5-en
 ```
 
 ```sh
 curl --fail-with-body http://127.0.0.1:8000/v1/audio/transcriptions \
-  -F 'model=phonon-2.5' \
+  -F 'model=phonon-2.5-en' \
   -F 'file=@meeting.mp4' \
   -F 'response_format=json'
 ```
@@ -110,7 +110,7 @@ Text fields include `response_format` (`json`, `text`, `verbose_json`, `txt`, `s
 
 ```sh
 curl --fail-with-body http://127.0.0.1:8000/v1/audio/transcriptions \
-  -F 'model=phonon-2.5' \
+  -F 'model=phonon-2.5-en' \
   -F 'file=@meeting.mp4' \
   -F 'response_format=srt' \
   -F 'segment_duration=30' \
@@ -133,6 +133,10 @@ Invalid formats, invalid durations, or duplicate scalar options return 400 befor
 When enabled, authentication occurs before body processing. Excess work is rejected with 429 rather than queued. Upload limit errors return 413. Invalid media returns 422. Upstream worker failure returns 5xx. If inference times out or a client disconnects during inference, the adapter stops the upstream worker before it reuses capacity. Closing an HTTP connection does not cancel upstream inference. The upstream worker can take time to restart. Check `/health` before retrying.
 
 For Compose, run `docker compose up --build`. No key setup is needed. The example binds only host loopback. Do not expose the unauthenticated service on a public interface. If you later need remote access, enable authentication and put a TLS-enabled reverse proxy in front. Do not expose upstream port 8001.
+
+## Web UI
+
+The server also serves a local drag-and-drop page at `http://127.0.0.1:8000/`. It uses the same endpoint and limits as the HTTP API. The page shows the configured model and limits from `GET /ui-config`. Select TXT, SRT, or VTT, then copy or download the result. If authentication is enabled, enter the API key in the page; it is kept in browser memory only. The page and `/ui-config` are readable without a key, but transcription still requires it.
 
 ## Limits
 

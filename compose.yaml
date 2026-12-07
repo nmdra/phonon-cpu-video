@@ -4,7 +4,7 @@ services:
     image: phonon-cpu-video:local
     command:
       - serve-video
-      - ${PHONON_MODEL:-phonon-2.5}
+      - ${PHONON_MODEL:-phonon-2.5-en}
       - --host
       - 0.0.0.0
       - --port

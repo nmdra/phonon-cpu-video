@@ -28,7 +28,7 @@ on:
         type: string
       model:
         description: Model identifier in the supplied cache
-        default: phonon-2.5
+        default: phonon-2.5-en
         required: true
         type: string
 permissions:

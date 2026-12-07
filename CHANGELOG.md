@@ -9,6 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Add an embedded local web UI for drag-and-drop transcription with TXT, SRT, and VTT download
 - Add TXT, SRT, and WebVTT export through the CLI and HTTP adapter
 - Add target-duration output grouping without changing recognition or native segment metadata
 - Add bounded CLI output capture and atomic no-clobber transcript file publication
@@ -18,5 +19,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - License the adapter code under Apache-2.0
 - Add resource limits, private scratch files, decoder protocol restrictions, and worker recovery
 - Add CI on native amd64/arm64 and verify candidate images before release promotion
+
+### Changed
+
+- Default to the English-only `phonon-2.5-en` model; pass `phonon-2.5` for 25 languages
 
 No release has been published. Comparison links will be added after the remote repository and the first release exist.

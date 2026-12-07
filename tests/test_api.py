@@ -320,6 +320,38 @@ def test_upstream_export_failure_is_not_parsed(setup):
     run_case(settings, worker, case)
 
 
+def test_ui_routes_work_without_auth(setup):
+    settings, worker = setup
+
+    async def case(client, app):
+        page = await client.get("/")
+        assert page.status_code == 200
+        assert page.headers["content-type"].startswith("text/html")
+        assert "Phonon Transcriber" in page.text
+        assert page.headers["x-content-type-options"] == "nosniff"
+        config = await client.get("/ui-config")
+        assert config.status_code == 200
+        assert config.json() == {
+            "model": "test-model",
+            "auth_required": True,
+            "max_upload_bytes": settings.max_upload_bytes,
+            "max_duration": settings.max_duration,
+        }
+        assert "secret" not in config.text
+
+    run_case(settings, worker, case)
+
+
+def test_ui_config_without_auth(setup):
+    settings, worker = setup
+
+    async def case(client, app):
+        config = await client.get("/ui-config")
+        assert config.json()["auth_required"] is False
+
+    run_case(settings, worker, case, api_key=None)
+
+
 def test_optional_auth_checks_before_upload(setup):
     settings, worker = setup
 

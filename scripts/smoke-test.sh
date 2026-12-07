@@ -11,6 +11,7 @@ if [ "$#" -ne 0 ]; then
 fi
 [ "$(id -u)" != 0 ]
 test -x /usr/local/bin/phonon-entrypoint
+test -f /opt/phonon-video/app/static/index.html
 /opt/phonon-video/entrypoint.sh --help >/dev/null
 ffmpeg -version >/dev/null
 ffprobe -version >/dev/null
